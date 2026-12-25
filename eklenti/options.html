@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Video İndirici ayarları</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f3f4f6; --card:#fff; --line:#d9dce1; --text:#1c2024; --soft:#5c6470; --accent:#0a63c9; --on:#fff; --good:#1a7f37; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1b1d21; --card:#26292e; --line:#3a3e45; --text:#eceef1; --soft:#a4abb6; --accent:#5aa2ff; --on:#0d1520; --good:#6fd08c; --bad:#ff8a80; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe UI",sans-serif; }
+  main { max-width:520px; margin:48px auto; padding:24px; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+  h1 { margin:0 0 12px; font-size:20px; }
+  ol { margin:0 0 20px; padding-left:20px; }
+  label { display:block; margin:16px 0 4px; font-weight:600; }
+  input, select { box-sizing:border-box; width:100%; padding:9px 10px; font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+  button { margin-top:20px; padding:9px 18px; font:600 15px "Segoe UI",sans-serif; color:var(--on); background:var(--accent); border:0; border-radius:6px; cursor:pointer; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #result { min-height:24px; margin:14px 0 0; }
+  .good { color:var(--good); } .bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Programa bağlan</h1>
+  <ol>
+    <li>Bilgisayarında Video İndirici programını aç.</li>
+    <li>Ayarlar'a gir, "Kodu Kopyala"ya bas.</li>
+    <li>Kodu aşağıya yapıştırıp kaydet.</li>
+  </ol>
+  <form id="form">
+    <label for="token">Kod</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+    <label for="quality">Kalite</label>
+    <select id="quality">
+      <option value="">Programda seçili olan</option>
+      <option value="1080">1080p</option>
+      <option value="720">720p</option>
+      <option value="mp3">Sadece ses (MP3)</option>
+    </select>
+    <button>Kaydet ve Dene</button>
+  </form>
+  <p id="result" role="status"></p>
+</main>
+<script src="options.js"></script>
+</body>
+</html>
