@@ -23,6 +23,20 @@ def make_video(folder: Path) -> Path:
     return out
 
 
+def make_streams(video: Path) -> dict[str, bytes]:
+    """The test video as a stream in pieces, with an advertisement of 4 seconds next to it."""
+    files = {}
+    for name, seconds in (("film", 12), ("reklam", 4)):
+        folder = Path(tempfile.mkdtemp(prefix="vi-hls-"))
+        subprocess.run([paths.ffmpeg(), "-y", "-loglevel", "error", "-i", str(video), "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "3M", "-g", "25",
+                        "-c:a", "aac", "-hls_time", "1", "-hls_list_size", "0", "-hls_segment_filename", str(folder / "p%03d.ts"), str(folder / "index.m3u8")], check=True)
+        for f in folder.iterdir():
+            files[f"/{name}/{f.name}"] = f.read_bytes()
+        files[f"/{name}/master.m3u8"] = (b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=640x360,CODECS=\"avc1.42c01e,mp4a.40.2\"\nindex.m3u8\n"
+                                         b"#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=640x360,CODECS=\"avc1.42c01e,mp4a.40.2\"\nindex.m3u8\n")
+    return files
+
+
 def sha(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -34,6 +48,7 @@ def probe(path) -> str:
 class SlowServer:
     def __init__(self, video: Path, speed: int = 1_500_000, port: int = 0):
         self.data, self.speed, self.ranges, self.sockets, self.cut = video.read_bytes(), speed, [], set(), False
+        self.files, self.headers, self.asked = {}, {}, []
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -46,6 +61,21 @@ class SlowServer:
                 self.go(True)
 
             def go(self, body):
+                path = self.path.split("?")[0]
+                outer.asked.append(path)
+                outer.headers[path] = dict(self.headers)
+                if path in outer.files:
+                    data = outer.files[path]
+                    self.send_response(200)
+                    kind = {"m3u8": "application/vnd.apple.mpegurl", "html": "text/html", "ts": "video/mp2t"}.get(path.rsplit(".")[-1], "application/octet-stream")
+                    self.send_header("Content-Type", kind)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    if body:
+                        if path.endswith(".ts"):
+                            time.sleep(len(data) / outer.speed)
+                        self.wfile.write(data)
+                    return None
                 if self.path.endswith(".html"):  # a post with two videos
                     page = b"<title>iki video</title><video src='/x1.mp4'></video><video src='/x2.mp4'></video>"
                     self.send_response(200)

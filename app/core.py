@@ -1,5 +1,8 @@
 """The download list: runs yt-dlp in the background, with pause, resume, cancel and waiting for the internet."""
 
+import gc
+import hashlib
+import http.cookiejar
 import re
 import shutil
 import socket
@@ -40,12 +43,21 @@ class Job:
     size: int = 0
     error: str = ""
     file: str = ""
+    # From the extension, for sites yt-dlp does not know by itself
+    frame: str = ""  # the page inside the page that holds the player
+    media: list = field(default_factory=list)  # streams the browser played there, the likeliest first
+    hint: str = ""  # title of the page
+    agent: str = ""
+    length: float = 0.0  # seconds, 0 = unknown
+    only: bool = False  # the user picked this very stream from the list
     # Not saved:
+    cookies: list = field(default_factory=list, repr=False)  # the user's sign-in, never written to disk
     speed: float = 0.0
     eta: float | None = None
     want: str = ""  # "", "pause" or "cancel"
 
-    SAVED = ("url", "quality", "folder", "id", "title", "state", "percent", "size", "error", "file")
+    SAVED = ("url", "quality", "folder", "id", "title", "state", "percent", "size", "error", "file",
+             "frame", "media", "hint", "agent", "length", "only")
 
 
 class _Quiet:
@@ -74,6 +86,7 @@ class Progress:
 class Manager:
     RETRY_SECONDS = 4
     MAX_RETRIES = 6
+    MAX_ENTRIES = 10  # videos taken from one page
 
     def __init__(self, data_dir: Path, parallel: int = 3, clean=links.clean, extra_options: dict | None = None):
         self._file = data_dir / "liste.json"
@@ -87,7 +100,7 @@ class Manager:
         self._jobs: dict[str, Job] = {}
         for d in read_json(self._file, []):
             try:
-                job = Job(**{k: d[k] for k in Job.SAVED})
+                job = Job(**{k: d[k] for k in Job.SAVED if k in d})  # lists of older versions have fewer entries
             except (KeyError, TypeError):
                 continue
             if job.state in ACTIVE:
@@ -100,15 +113,15 @@ class Manager:
     def start(self):
         self._pump()
 
-    def add(self, url: str, quality: str, folder: str) -> Job:
+    def add(self, url: str, quality: str, folder: str, **details) -> Job:
         url = self._clean(url)
         if quality not in QUALITIES:
             raise links.BadLink("Bilinmeyen kalite.")
         with self._lock:
-            for job in self._jobs.values():
-                if (job.url, job.quality, job.folder) == (url, quality, folder) and job.state in ACTIVE | {PAUSED}:
-                    return job  # clicked twice
-            job = Job(url=url, quality=quality, folder=folder)
+            job = Job(url=url, quality=quality, folder=folder, **details)
+            for old in self._jobs.values():
+                if _same(old, job) and old.state in ACTIVE | {PAUSED}:
+                    return old  # clicked twice
             self._jobs[job.id] = job
             self._save()
         self._pump()
@@ -206,7 +219,8 @@ class Manager:
                 try:
                     self._check(job)
                     before = job.percent
-                    self._download(job)
+                    if ex := self._attempt(job):
+                        raise ex
                     job.state, job.percent = DONE, 100.0
                     shutil.rmtree(self._part_dir(job), ignore_errors=True)
                     break
@@ -242,6 +256,21 @@ class Manager:
                     self._save()
             self._pump()
 
+    def _attempt(self, job: Job) -> Exception | None:
+        """One try. An error is returned only after the unfinished files are closed: the traceback keeps
+        them open, and Windows would not let the next try rename them."""
+        try:
+            self._download(job)
+            return None
+        except Exception as ex:
+            error = ex
+        for e in list(_causes(error)):
+            e.__traceback__ = None
+            if isinstance(info := getattr(e, "exc_info", None), tuple) and len(info) == 3:
+                e.exc_info = (*info[:2], None)
+        gc.collect()
+        return error
+
     def _pause_for(self, job: Job, seconds: float):
         job.speed, job.eta = 0.0, None
         end = time.monotonic() + seconds
@@ -253,38 +282,93 @@ class Manager:
     def _online(url: str) -> bool:
         parts = urlsplit(url)
         try:
-            socket.create_connection((parts.hostname, parts.port or 443), 5).close()
+            socket.create_connection((parts.hostname, parts.port or (80 if parts.scheme == "http" else 443)), 5).close()
             return True
         except OSError:
             return False
 
-    def _options(self, job: Job) -> dict:
-        label = QUALITIES[job.quality]
+    def _options(self, job: Job, streams: bool = False) -> dict:
         o = {
             "quiet": True, "no_warnings": True, "noprogress": True, "logger": _Quiet(),
-            "noplaylist": True, "windowsfilenames": True, "continuedl": True, "overwrites": False,
+            "noplaylist": True, "playlistend": self.MAX_ENTRIES + 1, "windowsfilenames": True, "continuedl": True, "overwrites": False,
             "socket_timeout": 15, "retries": 2, "fragment_retries": 2, "extractor_retries": 1,
+            "concurrent_fragment_downloads": 4,  # streams come in small pieces; several at once are much faster
             "skip_unavailable_fragments": False,  # a missing piece must be an error, not a hole in the video
             "ffmpeg_location": paths.ffmpeg(),
             "js_runtimes": {"deno": {}, "node": {}},  # YouTube needs one of them
             "paths": {"home": job.folder, "temp": str(self._part_dir(job))},
-            "outtmpl": {"default": f"%(title).120B ({label}) [%(id)s].%(ext)s"},
+            "outtmpl": {"default": _file_name(QUALITIES[job.quality])},
             "color": "no_color",
         }
         if job.quality == "mp3":
             o["format"] = "ba/b"
             o["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
         else:
-            o["format"] = "bv*+ba/b"
+            o["format"] = "bv*+ba/b/bv*/ba"  # also silent videos and pages with only sound
             # The best picture up to the wanted size, in the formats every player knows
             o["format_sort"] = [f"res:{job.quality}", "fps", "vcodec:h264", "acodec:aac"]
             o["merge_output_format"] = "mp4"
+        if streams:  # what the browser would send
+            page = urlsplit(job.frame or job.url)
+            origin = f"{page.scheme}://{page.netloc.rpartition('@')[2]}"
+            o["http_headers"] = {"Referer": origin + "/", "Origin": origin} | ({"User-Agent": job.agent} if job.agent else {})
         o.update(self._extra)
         return o
 
+    @staticmethod
+    def _plan(job: Job) -> list[tuple[bool, list[str]]]:
+        """Where to look for the video, the best place first: (streams?, links)."""
+        if job.only:
+            return [(True, job.media)]
+        pages = list(dict.fromkeys(p for p in (job.frame, job.url) if p))
+        known = [p for p in pages if _known_site(p)]
+        plan = [(False, [p]) for p in known]
+        if job.media:
+            plan.append((True, job.media))
+        return plan + [(False, [p]) for p in pages if p not in known]
+
+    def _videos(self, ydl, job: Job, url: str) -> list[dict]:
+        info = ydl.extract_info(url, download=False)
+        videos = _flat(info)
+        if not videos:
+            raise yt_dlp.utils.DownloadError("No video could be found")
+        if len(videos) > self.MAX_ENTRIES:
+            raise yt_dlp.utils.DownloadError("too many videos on this page")
+        if any(v.get("is_live") for v in videos):
+            raise yt_dlp.utils.DownloadError("live event is running")
+        for n, v in enumerate(videos):
+            if v.get("ext") == "unknown_video":  # yt-dlp would take any file at all
+                raise yt_dlp.utils.DownloadError("Unsupported URL")
+            if v.get("extractor_key") in (None, "Generic", "HTML5MediaEmbed"):
+                # Names like "index" or "video" would be the same for different videos, and one would be taken for the other.
+                v["id"] = _short(url) + (f"-{n + 1}" if len(videos) > 1 else "")
+        return videos
+
+    def _best_stream(self, ydl, job: Job, urls: list[str]) -> list[dict]:
+        """A page plays advertisements too. The stream as long as the video the user pointed at is the right one."""
+        found, errors = [], []
+        for url in urls:
+            self._check(job)
+            try:
+                video = self._videos(ydl, job, url)[0]
+            except Exception as ex:
+                errors.append(ex)
+                continue
+            fits = bool(job.length and video.get("duration") and abs(video["duration"] - job.length) <= max(2, job.length * 0.02))
+            wrong = bool(job.length and video.get("duration") and not fits)
+            formats = video.get("formats") or []
+            found.append(((fits, not wrong, len(formats) > 1), -len(found), video))
+            if fits and len(formats) > 1:
+                break
+        if not found:
+            raise next((e for e in errors if _is_network(e)), errors[0])
+        video = max(found, key=lambda f: f[:2])[2]
+        if job.hint:
+            video["title"] = job.hint
+        return [video]
+
     def _download(self, job: Job):
         job.state = STARTING
-        options = self._options(job)
         progress = Progress(0)
 
         def on_progress(d):
@@ -306,28 +390,79 @@ class Manager:
                 self._check(job)
                 job.state, job.speed, job.eta = MERGING, 0.0, None
 
-        with yt_dlp.YoutubeDL(options) as ydl:
-            ydl.add_progress_hook(on_progress)
-            ydl.add_postprocessor_hook(on_postprocess)
-            info = ydl.extract_info(job.url, download=False)
-            self._check(job)
-            videos = [v for v in (info.get("entries") or [info]) if v]  # a post on X may hold several videos
-            if not videos:
-                raise yt_dlp.utils.DownloadError("No video could be found")
-            if any(v.get("is_live") for v in videos):
-                raise yt_dlp.utils.DownloadError("live event is running")
-            job.title = videos[0].get("title") or job.url
-            progress.expected = sum(_expected_size(v) for v in videos)
-            self._save()
-            files = []
-            for v in videos:
-                result = ydl.process_ie_result(v, download=True)
+        files, errors = [], []
+        for streams, urls in self._plan(job):
+            with yt_dlp.YoutubeDL(self._options(job, streams)) as ydl:
+                ydl.add_progress_hook(on_progress)
+                ydl.add_postprocessor_hook(on_postprocess)
+                for c in job.cookies:
+                    ydl.cookiejar.set_cookie(_cookie(c))
+                try:
+                    videos = self._best_stream(ydl, job, urls) if streams else self._videos(ydl, job, urls[0])
+                except Exception as ex:
+                    self._check(job)
+                    errors.append(ex)
+                    continue
                 self._check(job)
-                files += [f["filepath"] for f in result.get("requested_downloads") or [] if f.get("filepath")]
+                job.title = videos[0].get("title") or job.hint or job.url
+                progress.expected = sum(_expected_size(v) for v in videos)
+                self._save()
+                if job.quality != "mp3" and all(_only_sound(v) for v in videos):
+                    ydl.params["outtmpl"]["default"] = _file_name("ses")
+                if any(str(f.get("vcodec")).startswith(("vp8", "vp08", "theora")) for v in videos for f in v.get("requested_formats") or []):
+                    ydl.params["merge_output_format"] = "mkv"  # an .mp4 cannot hold these
+                for v in videos:
+                    result = ydl.process_ie_result(v, download=True)
+                    self._check(job)
+                    files += [f["filepath"] for f in result.get("requested_downloads") or [] if f.get("filepath")]
+            break
+        else:
+            raise next((e for e in errors if _is_network(e)), errors[0])
         if not files or not Path(files[0]).exists():
             raise yt_dlp.utils.DownloadError("The file was not written")
         job.file = files[0]
         job.size = sum(Path(f).stat().st_size for f in files if Path(f).exists())
+
+
+def _same(a: Job, b: Job) -> bool:
+    def key(j: Job):
+        # Addresses of streams carry a new signature every time.
+        return j.url, j.quality, j.folder, j.media[0].split("?")[0] if j.media and (j.only or not _known_site(j.url)) else ""
+
+    return key(a) == key(b)
+
+
+def _known_site(url: str) -> bool:
+    """True if yt-dlp has special knowledge of this link."""
+    return any(ie.suitable(url) and ie.IE_NAME != "generic" for ie in yt_dlp.extractor.gen_extractor_classes())
+
+
+def _flat(info: dict | None) -> list[dict]:
+    if not info:
+        return []
+    if "entries" not in info:
+        return [info]
+    return [v for e in info["entries"] or [] for v in _flat(e)]
+
+
+def _file_name(label: str) -> str:
+    return f"%(title).120B ({label}) [%(id).40B].%(ext)s"
+
+
+def _short(url: str) -> str:
+    """A short name for a link. Signatures after the question mark change, except on pages that name the video there."""
+    parts = urlsplit(url)
+    media = re.search(r"\.(m3u8|mpd|mp4|m4v|webm|mov|mkv|mp3|m4a|ogg|flv)$", parts.path, re.I)
+    return hashlib.sha256((parts.netloc + parts.path + ("" if media else "?" + parts.query)).encode()).hexdigest()[:10]
+
+
+def _only_sound(info: dict) -> bool:
+    return all(f.get("vcodec") == "none" for f in info.get("requested_formats") or [info])
+
+
+def _cookie(c: dict) -> http.cookiejar.Cookie:
+    dot = c["domain"].startswith(".")
+    return http.cookiejar.Cookie(0, c["name"], c["value"], None, False, c["domain"], dot, dot, c["path"], True, c["secure"], None, False, None, None, {})
 
 
 def _expected_size(info: dict) -> int:
@@ -368,24 +503,31 @@ def _is_network(ex: BaseException) -> bool:
 
 
 MESSAGES = [
-    (r"not a bot|confirm you.re not", "YouTube şu an doğrulama istiyor. Biraz bekleyip tekrar dene."),
+    (r"too many videos on this page", "Bu sayfada çok fazla video var. İstediğin videoyu açıp onun linkini gönder."),
+    (r"Unsupported URL", "Bu sayfada indirilebilir video bulunamadı. Videoyu Chrome'da başlatıp üstündeki İndir düğmesini dene."),
+    (r"Cloudflare|impersonat", "Site programı içeri almadı. Videoyu Chrome'da başlatıp üstündeki İndir düğmesini dene."),
+    (r"unable to obtain file audio codec", "Bu videoda ses yok."),
+    (r"\bDRM\b", "Bu video kopya korumalı, indirilemez."),
+    (r"password", "Bu video parola istiyor."),
+    (r"not a bot|confirm you.re not", "Site şu an doğrulama istiyor. Biraz bekleyip tekrar dene."),
     (r"confirm your age|age.restricted|NSFW|inappropriate", "Bu video yaş sınırlı, giriş yapmadan indirilemiyor."),
-    (r"private video|is private|protected", "Bu video gizli."),
-    (r"members.only|join this channel|premium|purchase|rent", "Bu video sadece üyelere ya da ücretli."),
+    (r"private video|is private|protected (video|tweet|post|account)|friends.only", "Bu video gizli."),
+    (r"members.only|join this channel|\bpremium\b|\bpurchase|\brent(al|ed)?\b|subscri(be|ption)", "Bu video sadece üyelere ya da ücretli."),
     (r"live event|is live|premieres in|will begin", "Canlı yayın indirilemez, yayın bitince dene."),
-    (r"DRM", "Bu video kopya korumalı, indirilemez."),
-    (r"no video could be found|there.s no video", "Bu gönderide video yok."),
-    (r"not available in your country|geo", "Bu video bulunduğun ülkede açık değil."),
-    (r"unavailable|removed|does not exist|not found|404|suspended", "Video bulunamadı ya da silinmiş."),
+    (r"no video could be found|there.s no video", "Burada indirilebilir video yok."),
+    (r"not available (in|from) your (country|location|region)|\bgeo.?(restrict|block)", "Bu video bulunduğun ülkede açık değil."),
+    (r"unavailable|removed|does not exist|not found|\b404\b|\b410\b|suspended", "Video bulunamadı ya da silinmiş."),
     (r"No space left|\[Errno 28\]", "Diskte yer kalmadı."),
     (r"Permission denied|\[Errno 13\]|Access is denied", "Bu klasöre yazılamıyor, başka klasör seç."),
-    (r"HTTP Error 401|Unauthorized", "Site bu videoyu giriş yapmadan vermedi. Biraz sonra tekrar dene."),
-    (r"log ?in|sign in|authenticat|cookies", "Bu video giriş yapmadan açılmıyor."),
+    (r"HTTP Error 40[13]|Unauthorized|Forbidden", "Site bu videoyu vermedi. Sayfayı yenileyip videoyu Chrome'daki İndir düğmesiyle yeniden gönder."),
+    (r"log ?in|logged.?in|registered users|sign in|authenticat|cookies", "Bu video giriş istiyor. Eklentinin ayarlarından \"Girişimi kullan\"ı açıp videoyu Chrome'dan gönder."),
 ]
 
 
 def explain(ex: BaseException) -> str:
     text = re.sub(r"^(ERROR: )?(\[[^\]]+\] )?", "", str(ex)).strip()
+    text = re.sub(r"\bUse --.*", "", text, flags=re.S)  # advice for the command line; its words are not the reason
+    text = re.sub(r"https?://\S+", "", text)  # an address may contain any word
     for pattern, message in MESSAGES:
         if re.search(pattern, text, re.I):
             return message

@@ -23,10 +23,32 @@ class Links(unittest.TestCase):
         for u in ("https://twitter.com/user_1/status/123/video/1", "x.com/user_1/status/123?s=20"):
             self.assertEqual(links.clean(u), "https://x.com/user_1/status/123")
         self.assertEqual(links.clean("https://x.com/i/web/status/123"), "https://x.com/i/status/123")
+        self.assertEqual(links.clean("https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?rel=0"), yt)
+
+    def test_every_other_site(self):
+        for u in ("https://vimeo.com/76979871", "https://www.tiktok.com/@a/video/123?x=1&y=ç", "https://www.example.co.uk:8443/a/#t=5", "http://8.8.8.8/a.mp4", "https://haber.укр/x"):
+            self.assertEqual(links.clean(u), u)
+        self.assertEqual(links.clean(" vimeo.com/1 "), "https://vimeo.com/1")
+        self.assertEqual(links.clean("https://example.com/a#__youtubedl_smuggle=%7B%22to_generic%22%3A1%7D"), "https://example.com/a")
+
+    def test_not_this_computer_or_the_home_network(self):
+        for u in ("http://localhost/a", "http://127.0.0.1:48163/show", "http://192.168.1.1/", "http://10.0.0.1/a.mp4", "http://[::1]/", "http://169.254.169.254/", "http://2130706433/", "http://0x7f.1/",
+                  "http://127.1/", "http://nas.local/a", "http://a.localhost/", "http://localhost./", "http://[::ffff:127.0.0.1]/", "http://fritz.box.local/"):
+            with self.assertRaises(links.BadLink, msg=u):
+                links.clean(u)
+
+    def test_details_from_the_page_are_checked(self):
+        good = links.details({"media": ["https://cdn.example.com/a.m3u8", "http://192.168.1.1/a", "file:///c:/x", 5, "https://cdn.example.com/a.m3u8"], "frame": "https://player.example.com/1",
+                              "title": "  A\nB\x00 ", "agent": "X\r\nEvil: 1", "length": 12, "cookies": [{"name": "a", "value": "b\r\nc", "domain": "x.y", "path": "/"}, {"name": "a", "value": "b", "domain": "x.y", "path": "/"}, 7]})
+        self.assertEqual(good["media"], ["https://cdn.example.com/a.m3u8"])
+        self.assertEqual((good["frame"], good["hint"], good["agent"], good["length"], len(good["cookies"])), ("https://player.example.com/1", "AB", "XEvil: 1", 12.0, 1))
+        for odd in ({}, {"media": "x", "frame": 5, "title": [], "agent": None, "length": "9", "cookies": {}, "only": 1}, {"length": float("nan"), "media": [None]}, {"length": True, "only": True}):
+            d = links.details(odd)
+            self.assertEqual((d["media"], d["frame"], d["hint"], d["length"], d["cookies"], d["only"]), ([], "", "", 0.0, [], False))
 
     def test_bad(self):
-        for u in ("", "merhaba", "https://example.com/watch?v=jNQXAC9IVRw", "https://www.youtube.com/@kanal", "https://www.youtube.com/playlist?list=PL1", "https://x.com/user",
-                  "file:///c:/windows/win.ini", "https://youtube.com.evil.com/watch?v=jNQXAC9IVRw", "https://evil.com/?https://youtu.be/jNQXAC9IVRw", "http://127.0.0.1/", "javascript:alert(1)", "http://[bad"):
+        for u in ("", "merhaba", "https://www.youtube.com/@kanal", "https://www.youtube.com/playlist?list=PL1", "https://x.com/user",
+                  "file:///c:/windows/win.ini", "http://127.0.0.1/", "javascript:alert(1)", "http://[bad"):
             with self.assertRaises(links.BadLink, msg=u):
                 links.clean(u)
 
@@ -35,8 +57,8 @@ class Door(unittest.TestCase):
     def setUp(self):
         self.got, self.shown = [], []
 
-        def download(url, quality):
-            self.got.append((links.clean(url), quality))
+        def download(data):
+            self.got.append((links.clean(data.get("url")), data.get("quality")))
             return "Eklendi"
 
         self.s = server.LocalServer("gizli", download, lambda: self.shown.append(1), port=0)
@@ -68,9 +90,9 @@ class Door(unittest.TestCase):
         self.assertEqual(self.call(Host="evil.com")[0], 403)
         self.assertEqual(self.call(body=b"x")[0], 400)
         self.assertEqual(self.call(body=b"[]")[0], 400)
-        self.assertEqual(self.call(body=b" " * 9000)[0], 413)
+        self.assertEqual(self.call(body=b" " * (server.MAX_BODY + 1))[0], 413)
         self.assertEqual(self.call("/other")[0], 404)
-        status, answer = self.call(body=b'{"url":"https://example.com"}')
+        status, answer = self.call(body=b'{"url":"https://www.youtube.com/@kanal"}')
         self.assertEqual(status, 400)
         self.assertIn("YouTube", answer["message"])
         self.assertEqual(self.got, [])
@@ -126,6 +148,9 @@ class Rest(unittest.TestCase):
         self.assertFalse(core._is_network(DownloadError("ERROR: [youtube] abc: Unable to download API page: HTTP Error 404: Not Found")))
         self.assertIn("silinmiş", core.explain(DownloadError("ERROR: [youtube] abc: Video unavailable. This video has been removed")))
         self.assertIn("gizli", core.explain(DownloadError("ERROR: [youtube] abc: Private video. Sign in if you've been granted access")))
+        for text, word in (("ERROR: [generic] Unsupported URL: https://geo.example/rent-premium", "bulunamadı"), ("ERROR: [x] 1: Failed to parse the current different thing", "İndirilemedi"),
+                           ("ERROR: [x] 1: This video is DRM protected", "kopya korumalı"), ("ERROR: [x] 1: This video is not available from your location", "ülkede"), ("ERROR: [vimeo] 1: The web client only works when logged-in. Use --cookies, --username and --password", "giriş"), ("ERROR: [x] 1: This video is only for registered users. Use --cookies", "giriş")):
+            self.assertIn(word, core.explain(DownloadError(text)), text)
         self.assertIn("doğrulama", core.explain(DownloadError("ERROR: [youtube] abc: Sign in to confirm you’re not a bot")))
 
     def test_two_part_progress(self):

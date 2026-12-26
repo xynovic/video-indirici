@@ -1,5 +1,5 @@
 # Builds "Video Indirici.exe". Needs Python 3.13 with: yt-dlp[default] PySide6-Essentials pyinstaller imageio-ffmpeg
-param([string]$Python = 'python')
+param([string]$Python = 'python', [string]$Out = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $work = Join-Path $env:TEMP 'video-indirici-build'
@@ -11,6 +11,6 @@ $ErrorActionPreference = 'Continue'   # PyInstaller writes its progress to the e
     --icon "$PSScriptRoot\app\icon.ico" --add-data "$PSScriptRoot\eklenti;eklenti" --add-binary "$work\ffmpeg.exe;." `
     --collect-submodules yt_dlp --collect-all yt_dlp_ejs `
     --exclude-module tkinter --exclude-module imageio_ffmpeg --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick `
-    --distpath $PSScriptRoot --workpath "$work\work" --specpath $work main.py
+    --distpath $Out --workpath "$work\work" --specpath $work main.py
 if ($LASTEXITCODE) { throw 'Derleme hatasi' }
-'OK: {0:N0} MB' -f ((Get-Item "$PSScriptRoot\Video Indirici.exe").Length / 1MB)
+'OK: {0:N0} MB' -f ((Get-Item "$Out\Video Indirici.exe").Length / 1MB)

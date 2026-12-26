@@ -49,7 +49,7 @@ class WindowTest(unittest.TestCase):
         w.show()
         shot(w, "bos")
 
-        w.link.setText("https://example.com/video")
+        w.link.setText("https://www.youtube.com/@kanal")
         w.start.click()
         self.assertTrue(w.message.isVisible())
         self.assertIn("YouTube", w.message.text())
@@ -84,10 +84,10 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(Path(one.job.file).exists())
 
         # The browser's way in; a wrong link must be refused with a message
-        self.assertIn("MP3", w.from_browser(server.url("uc"), ""))
+        self.assertIn("MP3", w.from_browser({"url": server.url("uc"), "quality": ""}))
         with self.assertRaises(links.BadLink):
-            w.from_browser("https://example.com", "720")
-        w.from_browser(server.url("hata") + "x/yok", "720")
+            w.from_browser({"url": "http://192.168.1.1/a.mp4", "quality": "720"})
+        w.from_browser({"url": server.url("hata") + "x/yok", "quality": "720", "title": "Sayfa"})
         pump(lambda: len(w.rows) == 3)
 
         w.paint_with(window.DARK)

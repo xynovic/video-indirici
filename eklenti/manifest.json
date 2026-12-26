@@ -1,26 +1,27 @@
 {
   "manifest_version": 3,
   "name": "Video İndirici",
-  "description": "YouTube ve X'teki videoyu bilgisayarındaki Video İndirici programına gönderir.",
-  "version": "1.0",
+  "description": "Web sayfalarındaki videoyu bilgisayarındaki Video İndirici programına gönderir.",
+  "version": "2.0",
   "minimum_chrome_version": "116",
   "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
-  "action": { "default_title": "Bu videoyu indir" },
+  "action": { "default_title": "Bu sayfadaki videoyu indir", "default_popup": "popup.html" },
   "background": { "service_worker": "background.js" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
-  "permissions": ["storage", "scripting"],
-  "host_permissions": [
-    "http://127.0.0.1:48163/*",
-    "https://www.youtube.com/*",
-    "https://m.youtube.com/*",
-    "https://x.com/*",
-    "https://twitter.com/*"
-  ],
+  "permissions": ["storage", "scripting", "webRequest"],
+  "optional_permissions": ["cookies"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/*", "https://x.com/*", "https://twitter.com/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["general.js"],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }

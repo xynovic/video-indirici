@@ -133,7 +133,7 @@ class Row(QFrame):
 
     def update_job(self, job: Job):
         self.job = job
-        title = job.title or job.url
+        title = job.title or job.hint or job.url
         self.title.setToolTip(title)
         self.title.setText(self.title.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, max(80, self.title.width())))
         self.quality.setText(core.QUALITIES.get(job.quality, ""))
@@ -192,7 +192,7 @@ class Window(QWidget):
         self.resize(760, 560)
         self.setMinimumSize(560, 360)
 
-        self.link = QLineEdit(placeholderText="YouTube veya Twitter/X linkini buraya yapıştır", clearButtonEnabled=True)
+        self.link = QLineEdit(placeholderText="Video linkini buraya yapıştır (YouTube, Instagram, TikTok, haber sitesi…)", clearButtonEnabled=True)
         self.link.returnPressed.connect(self.on_download)
         paste = QPushButton("Yapıştır", clicked=self.on_paste)
         self.quality = QComboBox()
@@ -321,13 +321,13 @@ class Window(QWidget):
         self.message.setText(text)
         self.message.setVisible(bool(text))
 
-    def add(self, url: str, quality: str) -> Job:
+    def add(self, url: str, quality: str, **details) -> Job:
         folder = self.settings["folder"]
         try:
             Path(folder).mkdir(parents=True, exist_ok=True)
         except OSError:
             raise links.BadLink("İndirme klasörü bulunamadı, başka klasör seç.") from None
-        return self.manager.add(url, quality, folder)
+        return self.manager.add(url, quality, folder, **details)
 
     def on_download(self):
         try:
@@ -360,9 +360,10 @@ class Window(QWidget):
                 self.manager.cancel(j.id)
         self.refresh()
 
-    def from_browser(self, url: str, quality: str) -> str:
+    def from_browser(self, data: dict) -> str:
         """Called on the server's thread."""
-        job = self.add(url, quality if quality in core.QUALITIES else self.settings["quality"])
+        quality = data.get("quality")
+        job = self.add(data.get("url"), quality if isinstance(quality, str) and quality in core.QUALITIES else self.settings["quality"], **links.details(data))
         self.bridge.added.emit(job.url)
         return "İndirme başladı (" + core.QUALITIES[job.quality] + ")"
 
@@ -388,7 +389,7 @@ class Window(QWidget):
                 self.rows[j.id] = Row(self, j)
                 self.list.insertWidget(0, self.rows[j.id])  # newest on top
             if self.last_states.get(j.id) not in (None, j.state) and j.state in (DONE, ERROR) and not self.isVisible():
-                self.tray.showMessage("İndirme bitti" if j.state == DONE else "İndirilemedi", j.title or j.url)
+                self.tray.showMessage("İndirme bitti" if j.state == DONE else "İndirilemedi", j.title or j.hint or j.url)
         self.last_states = {j.id: j.state for j in jobs}
         self.empty.setVisible(not jobs)
         self.clear.setEnabled(any(j.state == DONE for j in jobs))

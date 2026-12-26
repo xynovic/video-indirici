@@ -1,6 +1,6 @@
 # Video İndirici
 
-YouTube ve Twitter/X videolarını kişisel kullanım için indirir. 
+Web sitelerindeki videoları kişisel kullanım için indirir: YouTube, X, Instagram, TikTok, Facebook, Dailymotion, Twitch ve [yt-dlp'nin tanıdığı](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) yüzlerce site. Tanımadığı sitelerde de Chrome eklentisi sayfada oynayan videoyu bulur. 
 
 **[İndir](../../releases/latest)**: `Video-Indirici.exe`. Kurulum yok, dosyayı açman yeterli. Windows ilk açılışta "bilinmeyen yayıncı" uyarısı gösterebilir, çünkü program dijital imzalı değil.
 
@@ -22,17 +22,21 @@ Dosyayı kalıcı bir klasöre koy: "Windows açılınca başlasın" seçeneği 
 5. Eklentinin ayar sayfası kendiliğinden açılır. Programda **Ayarlar > Kodu Kopyala**'ya bas, kodu bu sayfaya yapıştır, **Kaydet ve Dene**'ye bas. "Bağlandı" yazmalı.
 6. İstersen Chrome'daki yapboz simgesinden eklentiyi sabitle.
 
-Artık videonun üstüne gelince sağ üst köşesinde **İndir** düğmesi çıkar. Eklenti simgesine basmak da aynı işi yapar.
-Kurmadan önce açık olan YouTube/X sekmelerini bir kez yenile. Program kapalıysa eklenti bunu söyler.
+Artık her sitede, videonun üstüne gelince sağ üst köşesinde **İndir** düğmesi çıkar.
+Eklenti simgesine basınca sayfada bulunan bütün videolar listelenir. Yanlış video inerse (örneğin reklam) doğrusunu bu listeden seç. Liste boşsa önce videoyu oynat.
+Kurmadan önce açık olan sekmeleri bir kez yenile. Program kapalıysa eklenti bunu söyler.
 Klasörü silme ya da taşıma, Chrome eklentiyi oradan çalıştırır.
 
 ## Bilmen gerekenler
 
 - YouTube için bilgisayarda [Node.js](https://nodejs.org) kurulu olmalı. Yoksa bazı kaliteler çıkmayabilir.
-- YouTube ve X sık değişir. Videolar inmemeye başlarsa **Ayarlar > Güncelle**.
-- Giriş isteyen, gizli, ücretli ya da kopya korumalı videolar inmez.
+- **Girişimi kullan** (eklenti ayarı, kapalı gelir): Instagram ve Reddit gibi siteler bazı videoları yalnızca giriş yapana verir. Açarsan, İndir'e bastığında o sitenin çerezleri bilgisayarındaki programa gider. Program çerezleri diske yazmaz, YouTube ve Google çerezleri hiç alınmaz.
+- Eklenti, videoyu bulabilmek için açtığın sayfalardaki video adreslerine bakar. Bunlar tarayıcıda kalır, yalnızca İndir'e basınca bilgisayarındaki programa gider.
+- Siteler sık değişir. Videolar inmemeye başlarsa **Ayarlar > Güncelle**.
+- Kopya korumalı (Netflix, Disney+ gibi), ücretli ve gizli videolar ile canlı yayınlar inmez. Vimeo gibi bazı siteler programları engelleyebilir.
+- Bir sayfada 10'dan fazla video varsa istediğin videoyu açıp onun linkini gönder.
 - Telif hakkına ve sitelerin kurallarına uymak sana kalır.
-- YouTube, X ve Google ile bir bağlantısı yoktur.
+- Adı geçen sitelerle bir bağlantısı yoktur.
 
 ## Kaynaktan derleme
 

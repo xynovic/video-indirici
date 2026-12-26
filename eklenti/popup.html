@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Video İndirici</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f3f4f6; --card:#fff; --line:#d9dce1; --text:#1c2024; --soft:#5c6470; --accent:#0a63c9; --on:#fff; --good:#1a7f37; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1b1d21; --card:#26292e; --line:#3a3e45; --text:#eceef1; --soft:#a4abb6; --accent:#5aa2ff; --on:#0d1520; --good:#6fd08c; --bad:#ff8a80; } }
+  body { width:340px; margin:0; padding:14px; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",sans-serif; box-sizing:border-box; }
+  button { font:600 14px "Segoe UI",sans-serif; border:0; border-radius:6px; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #page { width:100%; padding:10px; color:var(--on); background:var(--accent); }
+  #result { margin:10px 0 0; } #result:empty { display:none; }
+  .good { color:var(--good); } .bad { color:var(--bad); }
+  h1 { margin:16px 0 6px; font-size:13px; color:var(--soft); }
+  ul { margin:0; padding:0; list-style:none; max-height:260px; overflow:auto; }
+  li { display:flex; gap:10px; align-items:center; padding:8px 10px; margin-bottom:6px; background:var(--card); border:1px solid var(--line); border-radius:6px; }
+  li div { flex:1; min-width:0; }
+  li b, li span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  li span { font-size:12px; color:var(--soft); }
+  li button { padding:6px 12px; color:var(--accent); background:transparent; border:1px solid var(--accent); }
+  #options { margin-top:10px; padding:4px 0; color:var(--soft); background:none; font-weight:400; text-decoration:underline; }
+</style>
+</head>
+<body>
+<button id="page">Bu sayfadaki videoyu indir</button>
+<p id="result" role="status"></p>
+<section id="found" hidden>
+  <h1>Bu sayfada bulunanlar</h1>
+  <ul id="list"></ul>
+</section>
+<button id="options">Eklenti ayarları</button>
+<script src="popup.js"></script>
+</body>
+</html>
